@@ -1,0 +1,506 @@
+{% assign cfg = app.metafields.eu_trust.config_v1.value %}
+{% assign force_preview = block.settings.force_preview | default: false %}
+
+{% assign show_block = false %}
+{% if cfg != blank %}
+  {% assign eu_only = false %}
+  {% if cfg.display.euOnly == true %}{% assign eu_only = true %}{% endif %}
+
+  {% assign cur_country = localization.country.iso_code | default: '' | upcase | strip %}
+  {% assign eu_list = ',AT,BE,BG,HR,CY,CZ,DK,EE,FI,FR,DE,GR,HU,IE,IT,LV,LT,LU,MT,NL,PL,PT,RO,SK,SI,ES,SE,' %}
+  {% assign cur_tok = ',' | append: cur_country | append: ',' %}
+
+  {% if eu_only == false or force_preview == true or eu_list contains cur_tok %}
+    {% assign show_block = true %}
+  {% endif %}
+{% endif %}
+
+{% if show_block %}
+  {% assign g = cfg.gpsr %}
+  {% assign w = cfg.warranty %}
+  {% assign d = cfg.display %}
+
+  {% assign cur_locale = request.locale.iso_code | default: 'en' | downcase | strip %}
+  {% assign cur_lang = cur_locale | split: '-' | first %}
+
+  {% assign bg = d.bgColor | default: '#ffffff' %}
+  {% assign fg = d.textColor | default: '#0f172a' %}
+  {% assign muted = d.mutedColor | default: '#475569' %}
+  {% assign brd = d.borderColor | default: '#e2e8f0' %}
+  {% assign acc = d.accentColor | default: '#003399' %}
+  {% assign rad = d.borderRadius | default: 10 %}
+  {% assign layout = d.layoutStyle | default: 'accordion' %}
+
+  {% assign p_handle = '' %}
+  {% assign p_type = '' %}
+  {% assign p_tags = '' %}
+  {% assign p_cols = '' %}
+  {% if product != blank %}
+    {% assign p_handle = product.handle | downcase %}
+    {% assign p_type = product.product_type | downcase %}
+    {% assign p_tags = ',' %}
+    {% for t in product.tags %}
+      {% assign td = t | downcase | strip %}
+      {% assign p_tags = p_tags | append: td | append: ',' %}
+    {% endfor %}
+    {% assign p_cols = ',' %}
+    {% for c in product.collections %}
+      {% assign cd = c.handle | downcase | strip %}
+      {% assign p_cols = p_cols | append: cd | append: ',' %}
+    {% endfor %}
+  {% endif %}
+
+  {%- comment -%} Match GPSR rule in priority order: handle -> tag -> collection -> product_type -> default {%- endcomment -%}
+  {% assign matched_rule = nil %}
+  {% if g.enabled and g.rules != blank and product != blank %}
+    {% assign prio_order = 'handle,tag,collection,product_type,default' | split: ',' %}
+    {% for mt in prio_order %}
+      {% if matched_rule != nil %}{% break %}{% endif %}
+      {% for r in g.rules %}
+        {% if r.matchType != mt %}{% continue %}{% endif %}
+        {% assign mv = r.matchValue | default: '' | downcase | strip %}
+        {% if mt == 'default' %}
+          {% assign matched_rule = r %}
+          {% break %}
+        {% elsif mv != '' %}
+          {% if mt == 'handle' and p_handle == mv %}
+            {% assign matched_rule = r %}
+            {% break %}
+          {% elsif mt == 'tag' %}
+            {% assign mtok = ',' | append: mv | append: ',' %}
+            {% if p_tags contains mtok %}
+              {% assign matched_rule = r %}
+              {% break %}
+            {% endif %}
+          {% elsif mt == 'collection' %}
+            {% assign mtok = ',' | append: mv | append: ',' %}
+            {% if p_cols contains mtok %}
+              {% assign matched_rule = r %}
+              {% break %}
+            {% endif %}
+          {% elsif mt == 'product_type' and p_type == mv %}
+            {% assign matched_rule = r %}
+            {% break %}
+          {% endif %}
+        {% endif %}
+      {% endfor %}
+    {% endfor %}
+  {% endif %}
+
+  {% assign matched_mfr = nil %}
+  {% assign matched_rp = nil %}
+  {% if matched_rule != nil and g.operators != blank %}
+    {% for op in g.operators %}
+      {% if op.id == matched_rule.manufacturerId %}{% assign matched_mfr = op %}{% endif %}
+      {% if op.id == matched_rule.rpId %}{% assign matched_rp = op %}{% endif %}
+    {% endfor %}
+  {% endif %}
+
+  {%- comment -%} Match GARAN rule in priority order {%- endcomment -%}
+  {% assign matched_garan = nil %}
+  {% if w.garanEnabled and w.garanItems != blank and product != blank %}
+    {% assign prio_order = 'handle,tag,collection,product_type,default' | split: ',' %}
+    {% for mt in prio_order %}
+      {% if matched_garan != nil %}{% break %}{% endif %}
+      {% for gi in w.garanItems %}
+        {% if gi.enabled == false or gi.eligibilityConfirmed != true %}{% continue %}{% endif %}
+        {% if gi.matchType != mt %}{% continue %}{% endif %}
+        {% assign mv = gi.matchValue | default: '' | downcase | strip %}
+        {% if mt == 'default' %}
+          {% assign matched_garan = gi %}
+          {% break %}
+        {% elsif mv != '' %}
+          {% if mt == 'handle' and p_handle == mv %}
+            {% assign matched_garan = gi %}
+            {% break %}
+          {% elsif mt == 'tag' %}
+            {% assign mtok = ',' | append: mv | append: ',' %}
+            {% if p_tags contains mtok %}
+              {% assign matched_garan = gi %}
+              {% break %}
+            {% endif %}
+          {% elsif mt == 'collection' %}
+            {% assign mtok = ',' | append: mv | append: ',' %}
+            {% if p_cols contains mtok %}
+              {% assign matched_garan = gi %}
+              {% break %}
+            {% endif %}
+          {% elsif mt == 'product_type' and p_type == mv %}
+            {% assign matched_garan = gi %}
+            {% break %}
+          {% endif %}
+        {% endif %}
+      {% endfor %}
+    {% endfor %}
+  {% endif %}
+
+  {% assign show_gpsr_part = false %}
+  {% if g.enabled and matched_rule != nil %}{% assign show_gpsr_part = true %}{% endif %}
+  {% assign show_notice_part = false %}
+  {% if w.noticeEnabled %}{% assign show_notice_part = true %}{% endif %}
+  {% assign show_garan_part = false %}
+  {% if w.garanEnabled and matched_garan != nil %}{% assign show_garan_part = true %}{% endif %}
+
+  {% if show_gpsr_part or show_notice_part or show_garan_part %}
+    {% assign warn_text = matched_rule.warnings[cur_lang] | default: matched_rule.warnings.en | default: '' %}
+    {% assign note_text = matched_rule.safetyNotes[cur_lang] | default: matched_rule.safetyNotes.en | default: '' %}
+    {% assign notice_img = '' %}
+    {% if w.noticeUrls != blank %}
+      {% assign notice_img = w.noticeUrls[cur_lang] | default: w.noticeUrls.en | default: '' %}
+    {% endif %}
+
+    {% assign sel_variant = product.selected_or_first_available_variant %}
+
+    <style>
+      #vl-eu-{{ block.id }},
+      #vl-eu-{{ block.id }} * {
+        box-sizing: border-box;
+      }
+      #vl-eu-{{ block.id }} {
+        --vl-bg: {{ bg | escape }};
+        --vl-fg: {{ fg | escape }};
+        --vl-muted: {{ muted | escape }};
+        --vl-brd: {{ brd | escape }};
+        --vl-acc: {{ acc | escape }};
+        --vl-rad: {{ rad | plus: 0 }}px;
+        margin: 12px 0;
+        color: var(--vl-fg);
+        font-family: inherit;
+        font-size: 13px;
+        line-height: 1.45;
+      }
+      #vl-eu-{{ block.id }} .vl-box {
+        background: var(--vl-bg);
+        border: 1px solid var(--vl-brd);
+        border-radius: var(--vl-rad);
+        overflow: hidden;
+      }
+      #vl-eu-{{ block.id }} .vl-acc {
+        border-top: 1px solid var(--vl-brd);
+      }
+      #vl-eu-{{ block.id }} .vl-acc:first-child {
+        border-top: none;
+      }
+      #vl-eu-{{ block.id }} .vl-sum {
+        list-style: none;
+        cursor: pointer;
+        padding: 11px 14px;
+        font-weight: 600;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+      }
+      #vl-eu-{{ block.id }} .vl-sum::-webkit-details-marker {
+        display: none;
+      }
+      #vl-eu-{{ block.id }} .vl-chev {
+        width: 14px;
+        height: 14px;
+        flex-shrink: 0;
+        opacity: 0.7;
+        transition: transform 0.16s ease;
+      }
+      #vl-eu-{{ block.id }} details[open] > .vl-sum .vl-chev {
+        transform: rotate(180deg);
+      }
+      #vl-eu-{{ block.id }} .vl-body {
+        padding: 0 14px 13px;
+        color: var(--vl-fg);
+      }
+      #vl-eu-{{ block.id }} .vl-card-sec {
+        padding: 12px 14px;
+        border-top: 1px solid var(--vl-brd);
+      }
+      #vl-eu-{{ block.id }} .vl-card-sec:first-child {
+        border-top: none;
+      }
+      #vl-eu-{{ block.id }} .vl-title {
+        font-weight: 700;
+        font-size: 13px;
+        margin: 0 0 8px;
+      }
+      #vl-eu-{{ block.id }} .vl-grid {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+        gap: 10px 14px;
+        margin-bottom: 8px;
+      }
+      #vl-eu-{{ block.id }} .vl-lbl {
+        font-size: 11px;
+        font-weight: 700;
+        text-transform: uppercase;
+        letter-spacing: 0.04em;
+        color: var(--vl-muted);
+        margin-bottom: 2px;
+      }
+      #vl-eu-{{ block.id }} .vl-val {
+        word-break: break-word;
+      }
+      #vl-eu-{{ block.id }} .vl-warn {
+        margin-top: 8px;
+        padding: 8px 10px;
+        border-left: 3px solid #d97706;
+        background: rgba(217, 119, 6, 0.08);
+        border-radius: 4px;
+        font-size: 12.5px;
+      }
+      #vl-eu-{{ block.id }} .vl-link {
+        display: inline-flex;
+        align-items: center;
+        gap: 4px;
+        color: var(--vl-acc);
+        text-decoration: underline;
+        font-weight: 600;
+        font-size: 12.5px;
+        margin-top: 6px;
+      }
+      #vl-eu-{{ block.id }} .vl-img {
+        display: block;
+        max-width: 100%;
+        width: 320px;
+        height: auto;
+        margin-top: 8px;
+        border-radius: 4px;
+      }
+      #vl-eu-{{ block.id }} .vl-garan-pill::-webkit-details-marker { display: none; }
+      #vl-eu-{{ block.id }} .vl-garan-pill {
+        display: inline-flex;
+        align-items: center;
+        gap: 8px;
+        padding: 6px 12px;
+        border-radius: 999px;
+        border: 1.5px solid #003399;
+        background: #ffffff;
+        color: #003399;
+        font-weight: 700;
+        font-size: 12.5px;
+        cursor: pointer;
+      }
+      #vl-eu-{{ block.id }} .vl-garan-yrs {
+        background: #ffed00;
+        color: #003399;
+        padding: 1px 7px;
+        border-radius: 999px;
+        font-weight: 800;
+      }
+      #vl-eu-{{ block.id }} .vl-garan-meta {
+        margin-top: 8px;
+        padding: 10px;
+        border: 1px solid var(--vl-brd);
+        border-radius: 6px;
+        background: rgba(0, 51, 153, 0.03);
+        font-size: 12.5px;
+      }
+      #vl-eu-{{ block.id }} .vl-compact {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 8px 14px;
+        padding: 10px 12px;
+        align-items: center;
+        font-size: 12px;
+      }
+      @media (prefers-reduced-motion: reduce) {
+        #vl-eu-{{ block.id }} .vl-chev { transition: none; }
+      }
+    </style>
+
+    <section id="vl-eu-{{ block.id }}" class="vl-eu-root" aria-label="EU Product Safety and Guarantee Information">
+      <div class="vl-box">
+        {%- comment -%} ========= 1. GPSR PRODUCT SAFETY ========= {%- endcomment -%}
+        {% if show_gpsr_part %}
+          {% capture gpsr_inner %}
+            <div class="vl-grid">
+              {% if matched_mfr != nil %}
+                <div>
+                  <div class="vl-lbl">Manufacturer</div>
+                  <div class="vl-val">
+                    <strong>{{ matched_mfr.name | escape }}</strong><br>
+                    {{ matched_mfr.postalAddress | escape }}<br>
+                    {% if matched_mfr.electronicAddress contains '@' %}
+                      <a class="vl-link" style="margin-top:0;" href="mailto:{{ matched_mfr.electronicAddress | escape }}">{{ matched_mfr.electronicAddress | escape }}</a>
+                    {% elsif matched_mfr.electronicAddress != blank %}
+                      <a class="vl-link" style="margin-top:0;" href="{{ matched_mfr.electronicAddress | escape }}" target="_blank" rel="noopener noreferrer">Contact manufacturer</a>
+                    {% endif %}
+                  </div>
+                </div>
+              {% endif %}
+
+              {% if matched_rp != nil %}
+                <div>
+                  <div class="vl-lbl">EU Responsible Person</div>
+                  <div class="vl-val">
+                    <strong>{{ matched_rp.name | escape }}</strong><br>
+                    {{ matched_rp.postalAddress | escape }}<br>
+                    {% if matched_rp.electronicAddress contains '@' %}
+                      <a class="vl-link" style="margin-top:0;" href="mailto:{{ matched_rp.electronicAddress | escape }}">{{ matched_rp.electronicAddress | escape }}</a>
+                    {% elsif matched_rp.electronicAddress != blank %}
+                      <a class="vl-link" style="margin-top:0;" href="{{ matched_rp.electronicAddress | escape }}" target="_blank" rel="noopener noreferrer">Contact EU RP</a>
+                    {% endif %}
+                  </div>
+                </div>
+              {% endif %}
+
+              {% if g.showProductId and product != blank %}
+                <div>
+                  <div class="vl-lbl">Product Identification</div>
+                  <div class="vl-val">
+                    {{ product.title | escape }}
+                    {% if product.type != blank %}<br>Type: {{ product.type | escape }}{% endif %}
+                    {% if sel_variant.sku != blank %}<br>SKU: {{ sel_variant.sku | escape }}{% endif %}
+                    {% if sel_variant.barcode != blank %}<br>GTIN/EAN: {{ sel_variant.barcode | escape }}{% endif %}
+                  </div>
+                </div>
+              {% endif %}
+            </div>
+
+            {% if warn_text != blank %}
+              <div class="vl-warn">
+                <strong>Safety Warning:</strong> {{ warn_text | escape }}
+              </div>
+            {% endif %}
+            {% if note_text != blank %}
+              <div style="margin-top:6px; color: var(--vl-muted); font-size:12px;">
+                {{ note_text | escape }}
+              </div>
+            {% endif %}
+          {% endcapture %}
+
+          {% if layout == 'accordion' %}
+            <details class="vl-acc" {% if block.settings.open_gpsr_default %}open{% endif %}>
+              <summary class="vl-sum">
+                <span>{{ g.heading | default: 'Product Safety Information (GPSR)' | escape }}</span>
+                <svg class="vl-chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>
+              </summary>
+              <div class="vl-body">{{ gpsr_inner }}</div>
+            </details>
+          {% else %}
+            <div class="vl-card-sec">
+              <div class="vl-title">{{ g.heading | default: 'Product Safety Information (GPSR)' | escape }}</div>
+              {{ gpsr_inner }}
+            </div>
+          {% endif %}
+        {% endif %}
+
+        {%- comment -%} ========= 2. EU LEGAL GUARANTEE NOTICE ========= {%- endcomment -%}
+        {% if show_notice_part %}
+          {% capture notice_inner %}
+            {% if notice_img != blank %}
+              <img class="vl-img" src="{{ notice_img | escape }}" alt="{{ w.noticeHeading | default: 'EU Legal Guarantee Notice' | escape }}" loading="lazy" decoding="async">
+            {% elsif w.noticeSummary != blank %}
+              <div style="color: var(--vl-muted); font-size: 12.5px;">
+                {{ w.noticeSummary | escape }}
+              </div>
+            {% endif %}
+            <a class="vl-link" href="https://europa.eu/youreurope/guarantees" target="_blank" rel="noopener noreferrer">
+              {{ w.noticeLinkText | default: 'Learn about your legal guarantee rights' | escape }} &rarr;
+            </a>
+          {% endcapture %}
+
+          {% if layout == 'compact' %}
+            <div class="vl-compact" style="{% if show_gpsr_part %}border-top: 1px solid var(--vl-brd);{% endif %}">
+              <strong>{{ w.noticeHeading | default: '2-Year EU Legal Guarantee' | escape }}</strong>
+              <a class="vl-link" style="margin-top:0;" href="https://europa.eu/youreurope/guarantees" target="_blank" rel="noopener noreferrer">
+                {{ w.noticeLinkText | default: 'Legal guarantee info' | escape }} &rarr;
+              </a>
+            </div>
+          {% elsif layout == 'accordion' %}
+            <details class="vl-acc" {% if block.settings.open_notice_default %}open{% endif %}>
+              <summary class="vl-sum">
+                <span>{{ w.noticeHeading | default: 'EU Legal Guarantee (2 Years)' | escape }}</span>
+                <svg class="vl-chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>
+              </summary>
+              <div class="vl-body">{{ notice_inner }}</div>
+            </details>
+          {% else %}
+            <div class="vl-card-sec">
+              <div class="vl-title">{{ w.noticeHeading | default: 'EU Legal Guarantee (2 Years)' | escape }}</div>
+              {{ notice_inner }}
+            </div>
+          {% endif %}
+        {% endif %}
+
+        {%- comment -%} ========= 3. GARAN COMMERCIAL DURABILITY LABEL ========= {%- endcomment -%}
+        {% if show_garan_part %}
+          {% capture garan_details %}
+            <div class="vl-garan-meta">
+              <div class="vl-grid" style="margin-bottom:4px;">
+                <div>
+                  <div class="vl-lbl">Duration</div>
+                  <div class="vl-val"><strong>{{ matched_garan.years | escape }} years</strong></div>
+                </div>
+                {% if matched_garan.brand != blank %}
+                  <div>
+                    <div class="vl-lbl">Brand</div>
+                    <div class="vl-val">{{ matched_garan.brand | escape }}</div>
+                  </div>
+                {% endif %}
+                {% if matched_garan.model != blank %}
+                  <div>
+                    <div class="vl-lbl">Model</div>
+                    <div class="vl-val">{{ matched_garan.model | escape }}</div>
+                  </div>
+                {% endif %}
+              </div>
+              {% if matched_garan.officialLabelUrl != blank %}
+                <img class="vl-img" style="width:260px;" src="{{ matched_garan.officialLabelUrl | escape }}" alt="GARAN durability guarantee label ({{ matched_garan.years | escape }} years)" loading="lazy" decoding="async">
+              {% endif %}
+              <div style="font-size:11.5px; color: var(--vl-muted); margin-top:6px;">
+                Voluntary commercial guarantee of durability provided free of charge covering the entire product. Does not affect your statutory 2-year legal guarantee rights.
+              </div>
+              <a class="vl-link" href="https://europa.eu/youreurope/commercial-guarantee-durability/index.htm" target="_blank" rel="noopener noreferrer">
+                {{ w.garanLinkText | default: 'Official EU durability guarantee info' | escape }} &rarr;
+              </a>
+            </div>
+          {% endcapture %}
+
+          <div class="vl-card-sec">
+            {% if w.garanDisplayMode == 'nested' %}
+              <details>
+                <summary class="vl-garan-pill" style="list-style:none;">
+                  <span class="vl-garan-yrs">{{ matched_garan.years | escape }}Y</span>
+                  <span>GARAN · Durability Guarantee</span>
+                </summary>
+                {{ garan_details }}
+              </details>
+            {% else %}
+              <div class="vl-title">{{ w.garanHeading | default: 'Commercial Guarantee of Durability (GARAN)' | escape }}</div>
+              {{ garan_details }}
+            {% endif %}
+          </div>
+        {% endif %}
+      </div>
+    </section>
+  {% endif %}
+{% endif %}
+
+{% schema %}
+{
+  "name": "VeriLabel EU Block",
+  "target": "content",
+  "settings": [
+    {
+      "type": "checkbox",
+      "id": "open_gpsr_default",
+      "label": "Expand GPSR section by default (accordion mode)",
+      "default": false
+    },
+    {
+      "type": "checkbox",
+      "id": "open_notice_default",
+      "label": "Expand Legal Guarantee notice by default",
+      "default": false
+    },
+    {
+      "type": "checkbox",
+      "id": "force_preview",
+      "label": "Force preview (bypass EU-27 geo filter)",
+      "default": false
+    },
+    {
+      "type": "paragraph",
+      "content": "Manage GPSR operators, matching rules, official EU Legal Guarantee files, and GARAN labels inside the VeriLabel app."
+    }
+  ]
+}
+{% endschema %}
